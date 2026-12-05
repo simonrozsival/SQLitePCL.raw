@@ -3485,20 +3485,19 @@ namespace SQLitePCL
 
         bool use_libraryimport(Function f)
         {
+            // LibraryImport cannot create sqlite3_backup/sqlite3_blob handles because their constructors are private.
             if (libraryimport_partial() == "" || is_safehandle_type(f.ret))
             {
                 return false;
             }
-            bool requires_marshalling = false;
             foreach (var p in f.GetAllParms())
             {
                 if (p.isOut && is_safehandle_type(p.typ))
                 {
                     return false;
                 }
-                requires_marshalling |= p.isOut || p.typ.EndsWith("[]") || p.typ == "hook_handle" || is_safehandle_type(p.typ);
             }
-            return requires_marshalling;
+            return true;
         }
 
         void write_method(Function f)
@@ -3528,8 +3527,7 @@ namespace SQLitePCL
                 {
                     // Runtime marshalling stubs cannot be precompiled by ReadyToRun.
                     front = "public static unsafe partial";
-                    string entry = f.entry == null ? "" : $", EntryPoint = \"{f.entry}\"";
-                    attr = $"[LibraryImport(SQLITE_DLL{entry}), UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{CONV}) }})]";
+                    attr = $"[LibraryImport(SQLITE_DLL, EntryPoint = \"{f.entry ?? f.nam}\"), UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{CONV}) }})]";
                 }
                 else if (k == "dllimport")
                 {
