@@ -14,6 +14,10 @@
 	<ProjectReference Include="..\SQLitePCLRaw.core\SQLitePCLRaw.core.csproj" />
 </ItemGroup>
 
+<ItemGroup>
+    <Compile Include="..\providers\LibraryImportSafeHandleMarshaller.cs" />
+</ItemGroup>
+
 <ItemGroup Condition=" '$(TargetFramework)' == 'netstandard2.0' ">
     <Compile Include="Generated\provider_e_sqlite3_prenet5_notwin.cs" />
 </ItemGroup>

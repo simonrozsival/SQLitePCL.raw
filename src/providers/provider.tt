@@ -68,11 +68,19 @@ namespace SQLitePCL
     }
 #>
     using System.Runtime.InteropServices;
+<#
+    if (use_libraryimport_variant())
+    {
+#>
+    using System.Runtime.InteropServices.Marshalling;
+<#
+    }
+#>
 	using System.Reflection;
 	using System.Text;
 
 	[Preserve(AllMembers = true)]
-    public sealed <#= KIND == "dllimport" && FEATURE_FUNCPTRS == "FEATURE_FUNCPTRS/callingconv" ? "partial " : "" #>class SQLite3Provider_<#= NAME #> : ISQLite3Provider, ISQLite3ProviderFunctionPointers
+    public sealed <#= use_libraryimport_variant() ? "partial " : "" #>class SQLite3Provider_<#= NAME #> : ISQLite3Provider, ISQLite3ProviderFunctionPointers
     {
 		const CallingConvention CALLING_CONVENTION = CallingConvention.<#= CONV #>;
 
@@ -1875,7 +1883,7 @@ namespace SQLitePCL
             }
         }
 
-	static <#= KIND == "dllimport" && FEATURE_FUNCPTRS == "FEATURE_FUNCPTRS/callingconv" ? "partial " : "" #>class NativeMethods
+	static <#= use_libraryimport_variant() ? "partial " : "" #>class NativeMethods
 	{
 <#
 	if (KIND == "dynamic")
@@ -3366,6 +3374,11 @@ namespace SQLitePCL
         }
 	}
 	}
+    bool use_libraryimport_variant()
+    {
+        return KIND == "dllimport" && FEATURE_FUNCPTRS == "FEATURE_FUNCPTRS/callingconv";
+    }
+
 	void write_callback_delegates()
 	{
 #>
@@ -3415,7 +3428,7 @@ namespace SQLitePCL
 
 	void write_api_entries(string k)
 	{
-        System.Collections.Generic.List<string> get_parm_list(Function f, bool arm64cc = false)
+        System.Collections.Generic.List<string> get_parm_list(Function f, bool arm64cc = false, bool libraryimport = false)
         {
             string get_fixed_parm_type(Parm p)
             {
@@ -3452,7 +3465,13 @@ namespace SQLitePCL
             foreach (var p in f.parms)
             {
                 string typ = get_fixed_parm_type(p);
-                a_parms.Add((p.isOut ? "out " : "") + typ + " " + p.nam);
+                string output_marshaller = p.isOut ? libraryimport_output_marshaller(p.typ) : null;
+                string marshaller = libraryimport && output_marshaller != null
+                    ? $"[MarshalUsing(typeof({output_marshaller}))] "
+                    : libraryimport && !p.isOut && needs_libraryimport_safehandle_custom_marshaller(p.typ)
+                        ? "[MarshalUsing(typeof(LibraryImportSafeHandleMarshaller))] "
+                        : "";
+                a_parms.Add(marshaller + (p.isOut ? "out " : "") + typ + " " + p.nam);
             }
             if (f.varargs && f.extra_parms != null)
             {
@@ -3467,32 +3486,40 @@ namespace SQLitePCL
                 {
                     if (p.isOut) throw new Exception();
                     string typ = get_fixed_parm_type(p);
-                    a_parms.Add(typ + " " + p.nam);
+                    string marshaller = libraryimport && needs_libraryimport_safehandle_custom_marshaller(p.typ) ? "[MarshalUsing(typeof(LibraryImportSafeHandleMarshaller))] " : "";
+                    a_parms.Add(marshaller + typ + " " + p.nam);
                 }
             }
             return a_parms;
         }
 
-        string libraryimport_partial()
+        bool has_private_parameterless_constructor(string typ)
         {
-            return KIND == "dllimport" && FEATURE_FUNCPTRS == "FEATURE_FUNCPTRS/callingconv" ? "partial " : "";
+            // These SafeHandle types have private parameterless constructors in core/handles.cs.
+            return typ == "sqlite3" || typ == "sqlite3_stmt" || typ == "sqlite3_blob" || typ == "sqlite3_backup" || typ == "sqlite3_snapshot";
         }
 
-        bool is_safehandle_type(string typ)
+        bool needs_libraryimport_safehandle_custom_marshaller(string typ)
         {
-            return typ == "sqlite3" || typ == "sqlite3_stmt" || typ == "sqlite3_blob" || typ == "sqlite3_backup" || typ == "sqlite3_snapshot";
+            return has_private_parameterless_constructor(typ);
+        }
+
+        string libraryimport_output_marshaller(string typ)
+        {
+            if (typ == "sqlite3_blob") return "sqlite3_blob.LibraryImportMarshaller";
+            if (typ == "sqlite3_backup") return "sqlite3_backup.LibraryImportMarshaller";
+            return null;
         }
 
         bool use_libraryimport(Function f)
         {
-            // LibraryImport cannot create sqlite3_backup/sqlite3_blob handles because their constructors are private.
-            if (libraryimport_partial() == "" || is_safehandle_type(f.ret))
+            if (has_private_parameterless_constructor(f.ret) && libraryimport_output_marshaller(f.ret) == null)
             {
                 return false;
             }
             foreach (var p in f.GetAllParms())
             {
-                if (p.isOut && is_safehandle_type(p.typ))
+                if (p.isOut && has_private_parameterless_constructor(p.typ) && libraryimport_output_marshaller(p.typ) == null)
                 {
                     return false;
                 }
@@ -3507,7 +3534,8 @@ namespace SQLitePCL
                 return;
             }
             {
-                var a_parms = get_parm_list(f);
+                bool libraryimport = use_libraryimport_variant() && use_libraryimport(f);
+                var a_parms = get_parm_list(f, libraryimport: libraryimport);
 
                 string front;
                 string attr;
@@ -3523,11 +3551,18 @@ namespace SQLitePCL
                         attr = $"[UnmanagedFunctionPointer(CALLING_CONVENTION)]\n\t\t[EntryPoint(\"{f.entry}\")]";
                     }
                 }
-                else if (k == "dllimport" && use_libraryimport(f))
+                else if (libraryimport)
                 {
                     // Runtime marshalling stubs cannot be precompiled by ReadyToRun.
                     front = "public static unsafe partial";
-                    attr = $"[LibraryImport(SQLITE_DLL, EntryPoint = \"{f.entry ?? f.nam}\"), UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{CONV}) }})]";
+                    if (f.entry == null)
+                    {
+                        attr = $"[LibraryImport(SQLITE_DLL), UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{CONV}) }})]";
+                    }
+                    else
+                    {
+                        attr = $"[LibraryImport(SQLITE_DLL, EntryPoint = \"{f.entry}\"), UnmanagedCallConv(CallConvs = new[] {{ typeof(CallConv{CONV}) }})]";
+                    }
                 }
                 else if (k == "dllimport")
                 {
@@ -3546,6 +3581,11 @@ namespace SQLitePCL
                     throw new NotImplementedException();
                 }
 
+                string return_marshaller = libraryimport && libraryimport_output_marshaller(f.ret) != null
+                    ? $"[return: MarshalUsing(typeof({libraryimport_output_marshaller(f.ret)}))]\n\t\t"
+                    : "";
+                attr = return_marshaller + attr;
+
 #>
 		<#= attr #>
 		<#= front #> <#= f.ret #> <#= f.nam #>(<#= string.Join(", ", a_parms) #>);
@@ -3555,7 +3595,7 @@ namespace SQLitePCL
                 {
 #>
 		<#= attr #>
-		<#= front #> <#= f.ret #> <#= f.nam #>_arm64cc(<#= string.Join(", ", get_parm_list(f, arm64cc: true)) #>);
+		<#= front #> <#= f.ret #> <#= f.nam #>_arm64cc(<#= string.Join(", ", get_parm_list(f, arm64cc: true, libraryimport: libraryimport)) #>);
 
 <#+
                 }

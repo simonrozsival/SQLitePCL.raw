@@ -43,6 +43,35 @@ namespace SQLitePCL
             return h;
         }
 
+#if NET7_0_OR_GREATER
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        [System.Runtime.InteropServices.Marshalling.CustomMarshaller(typeof(sqlite3_backup), System.Runtime.InteropServices.Marshalling.MarshalMode.ManagedToUnmanagedOut, typeof(LibraryImportMarshaller.UnmanagedToManagedOut))]
+        public static class LibraryImportMarshaller
+        {
+            public struct UnmanagedToManagedOut
+            {
+                private IntPtr _handle;
+
+                public void FromUnmanaged(IntPtr handle) => _handle = handle;
+
+                public sqlite3_backup ToManaged()
+                {
+                    var result = sqlite3_backup.From(_handle);
+                    _handle = IntPtr.Zero;
+                    return result;
+                }
+
+                public void Free()
+                {
+                    if (_handle != IntPtr.Zero)
+                    {
+                        raw.internal_sqlite3_backup_finish(_handle);
+                    }
+                }
+            }
+        }
+#endif
+
         public override bool IsInvalid => handle == IntPtr.Zero;
 
         protected override bool ReleaseHandle()
@@ -143,6 +172,35 @@ namespace SQLitePCL
             h.SetHandle(p);
             return h;
         }
+
+#if NET7_0_OR_GREATER
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        [System.Runtime.InteropServices.Marshalling.CustomMarshaller(typeof(sqlite3_blob), System.Runtime.InteropServices.Marshalling.MarshalMode.ManagedToUnmanagedOut, typeof(LibraryImportMarshaller.UnmanagedToManagedOut))]
+        public static class LibraryImportMarshaller
+        {
+            public struct UnmanagedToManagedOut
+            {
+                private IntPtr _handle;
+
+                public void FromUnmanaged(IntPtr handle) => _handle = handle;
+
+                public sqlite3_blob ToManaged()
+                {
+                    var result = sqlite3_blob.From(_handle);
+                    _handle = IntPtr.Zero;
+                    return result;
+                }
+
+                public void Free()
+                {
+                    if (_handle != IntPtr.Zero)
+                    {
+                        raw.internal_sqlite3_blob_close(_handle);
+                    }
+                }
+            }
+        }
+#endif
 
         public override bool IsInvalid => handle == IntPtr.Zero;
 
